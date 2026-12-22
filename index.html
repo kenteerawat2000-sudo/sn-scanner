@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>บันทึกงานติดตั้งและสแกน SN</title>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <style>
+    :root { --primary: #1a73e8; --danger: #d93025; --success: #188038; --bg: #f1f3f4; --card: #fff; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 12px; background: var(--bg); color: #202124; }
+    .container { max-width: 600px; margin: 0 auto 40px; }
+    h2 { text-align: center; margin: 8px 0 16px; color: var(--primary); font-size: 20px; }
+    .card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+    .card-title { font-weight: 700; font-size: 15px; color: var(--primary); margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid #e0e0e0; }
+    .field { margin-bottom: 10px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #3c4043; }
+    .input-group { display: flex; gap: 6px; }
+    input[type="text"], input[type="date"] { width: 100%; padding: 10px; border: 1px solid #dadce0; border-radius: 8px; font-size: 15px; }
+    .btn-scan { background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 0 12px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    .btn-submit { width: 100%; padding: 14px; background: var(--success); color: #fff; border: none; border-radius: 10px; font-size: 16px; font-weight: 700; cursor: pointer; }
+    .msg { display: none; padding: 12px; border-radius: 8px; margin-bottom: 12px; text-align: center; font-weight: 600; }
+    .msg.ok { display: block; background: #e6f4ea; color: var(--success); }
+    .msg.err { display: block; background: #fce8e6; color: var(--danger); }
+    #scannerModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 9999; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
+    #scannerBox { background: #fff; border-radius: 12px; padding: 12px; width: 100%; max-width: 420px; text-align: center; }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; }
+    .btn-close { margin-top: 8px; width: 100%; padding: 10px; background: var(--danger); color: #fff; border: none; border-radius: 8px; font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h2>📋 บันทึกงานติดตั้ง & สแกน SN</h2>
+  <div id="statusMsg" class="msg"></div>
+
+  <form id="installForm" onsubmit="handleSubmit(event)">
+    <div class="card">
+      <div class="card-title">1. ข้อมูลทั่วไปและลูกค้า</div>
+      <div class="field"><label>วันเดือนปี</label><input type="date" id="date" required></div>
+      <div class="field">
+        <label>เลขสมาชิก (ขึ้นต้นด้วย 96)</label>
+        <div class="input-group">
+          <input type="text" id="memberId" required>
+          <button type="button" class="btn-scan" onclick="openScanner('memberId', 'เลขสมาชิก')">📷 สแกน</button>
+        </div>
+      </div>
+      <div class="field"><label>ชื่อลูกค้า</label><input type="text" id="customerName"></div>
+      <div class="field"><label>ระยะสายรวม</label><input type="text" id="cableLength"></div>
+      <div class="field"><label>ค่าแรกเข้า</label><input type="text" id="initialFee"></div>
+      <div class="field"><label>รายชื่อทีมช่างที่ปฏิบัติงาน</label><input type="text" id="teamName"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">2. อุปกรณ์อินเทอร์เน็ต & ทีวี</div>
+      <div class="field"><label>True SN / SN โมเด็ม</label><div class="input-group"><input type="text" id="snModem"><button type="button" class="btn-scan" onclick="openScanner('snModem', 'SN โมเด็ม')">📷 สแกน</button></div></div>
+      <div class="field"><label>True SN / SN Mesh</label><div class="input-group"><input type="text" id="snMesh"><button type="button" class="btn-scan" onclick="openScanner('snMesh', 'SN Mesh')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN True ID</label><div class="input-group"><input type="text" id="snTrueId"><button type="button" class="btn-scan" onclick="openScanner('snTrueId', 'SN True ID')">📷 สแกน</button></div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">3. กล้อง CCTV (1–4)</div>
+      <div class="field"><label>SN CCTV 1</label><div class="input-group"><input type="text" id="snCctv1"><button type="button" class="btn-scan" onclick="openScanner('snCctv1', 'CCTV 1')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN CCTV 2</label><div class="input-group"><input type="text" id="snCctv2"><button type="button" class="btn-scan" onclick="openScanner('snCctv2', 'CCTV 2')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN CCTV 3</label><div class="input-group"><input type="text" id="snCctv3"><button type="button" class="btn-scan" onclick="openScanner('snCctv3', 'CCTV 3')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN CCTV 4</label><div class="input-group"><input type="text" id="snCctv4"><button type="button" class="btn-scan" onclick="openScanner('snCctv4', 'CCTV 4')">📷 สแกน</button></div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">4. อุปกรณ์ Smart Home & IoT</div>
+      <div class="field"><label>SN Zigbee</label><div class="input-group"><input type="text" id="snZigbee"><button type="button" class="btn-scan" onclick="openScanner('snZigbee', 'Zigbee')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN Smart Siren 2</label><div class="input-group"><input type="text" id="snSiren"><button type="button" class="btn-scan" onclick="openScanner('snSiren', 'Smart Siren 2')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN SOS</label><div class="input-group"><input type="text" id="snSos"><button type="button" class="btn-scan" onclick="openScanner('snSos', 'SOS')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN Smart Door</label><div class="input-group"><input type="text" id="snDoor"><button type="button" class="btn-scan" onclick="openScanner('snDoor', 'Smart Door')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN Smart Motion</label><div class="input-group"><input type="text" id="snMotion"><button type="button" class="btn-scan" onclick="openScanner('snMotion', 'Smart Motion')">📷 สแกน</button></div></div>
+      <div class="field"><label>SN Home Hub Ami</label><div class="input-group"><input type="text" id="snHub"><button type="button" class="btn-scan" onclick="openScanner('snHub', 'Home Hub Ami')">📷 สแกน</button></div></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">5. ซิมการ์ด</div>
+      <div class="field"><label>SN SIM</label><div class="input-group"><input type="text" id="snSim"><button type="button" class="btn-scan" onclick="openScanner('snSim', 'SN SIM')">📷 สแกน</button></div></div>
+    </div>
+
+    <button type="submit" id="submitBtn" class="btn-submit">💾 บันทึกข้อมูลลง Google Sheets</button>
+  </form>
+</div>
+
+<div id="scannerModal">
+  <div id="scannerBox">
+    <div id="scannerTitle" style="font-weight:700;margin-bottom:8px;">กำลังสแกน...</div>
+    <div id="reader"></div>
+    <button type="button" class="btn-close" onclick="closeScanner()">ยกเลิก / ปิดกล้อง</button>
+  </div>
+</div>
+
+<script>
+  const APPS_SCRIPT_URL = 'วาง_ลิงก์_EXEC_ของ_APPS_SCRIPT_ที่นี่';
+  document.getElementById('date').valueAsDate = new Date();
+
+  let html5QrCode = null;
+  let currentTargetId = null;
+
+  async function openScanner(targetId, labelText) {
+    currentTargetId = targetId;
+    document.getElementById('scannerTitle').innerText = 'สแกน: ' + labelText;
+    document.getElementById('scannerModal').style.display = 'flex';
+
+    if (!html5QrCode) {
+      html5QrCode = new Html5Qrcode("reader", {
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.UPC_A
+        ],
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+      });
+    }
+
+    try {
+      await html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 15, qrbox: { width: 280, height: 120 }, aspectRatio: 1.5 },
+        (decodedText) => {
+          document.getElementById(currentTargetId).value = decodedText.trim();
+          if (navigator.vibrate) navigator.vibrate(100);
+          closeScanner();
+        },
+        () => {}
+      );
+    } catch (err) {
+      alert("เปิดกล้องไม่ได้: " + err);
+      closeScanner();
+    }
+  }
+
+  function closeScanner() {
+    document.getElementById('scannerModal').style.display = 'none';
+    if (html5QrCode && html5QrCode.isScanning) {
+      html5QrCode.stop().catch(() => {});
+    }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const btn = document.getElementById('submitBtn');
+    const msg = document.getElementById('statusMsg');
+    btn.disabled = true;
+    btn.innerText = 'กำลังบันทึก...';
+    msg.className = 'msg';
+    msg.style.display = 'none';
+
+    const payload = {
+      date: document.getElementById('date').value,
+      memberId: document.getElementById('memberId').value.trim(),
+      customerName: document.getElementById('customerName').value.trim(),
+      cableLength: document.getElementById('cableLength').value.trim(),
+      initialFee: document.getElementById('initialFee').value.trim(),
+      teamName: document.getElementById('teamName').value.trim(),
+      snModem: document.getElementById('snModem').value.trim(),
+      snMesh: document.getElementById('snMesh').value.trim(),
+      snTrueId: document.getElementById('snTrueId').value.trim(),
+      snCctv1: document.getElementById('snCctv1').value.trim(),
+      snCctv2: document.getElementById('snCctv2').value.trim(),
+      snCctv3: document.getElementById('snCctv3').value.trim(),
+      snCctv4: document.getElementById('snCctv4').value.trim(),
+      snZigbee: document.getElementById('snZigbee').value.trim(),
+      snSiren: document.getElementById('snSiren').value.trim(),
+      snSos: document.getElementById('snSos').value.trim(),
+      snDoor: document.getElementById('snDoor').value.trim(),
+      snMotion: document.getElementById('snMotion').value.trim(),
+      snHub: document.getElementById('snHub').value.trim(),
+      snSim: document.getElementById('snSim').value.trim()
+    };
+
+    try {
+      await fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      msg.className = 'msg ok';
+      msg.innerText = '✅ ส่งข้อมูลบันทึกเรียบร้อยแล้ว';
+      document.getElementById('installForm').reset();
+      document.getElementById('date').valueAsDate = new Date();
+    } catch (err) {
+      msg.className = 'msg err';
+      msg.innerText = '❌ บันทึกไม่สำเร็จ: ' + err.message;
+    } finally {
+      btn.disabled = false;
+      btn.innerText = '💾 บันทึกข้อมูลลง Google Sheets';
+    }
+  }
+</script>
+</body>
+</html>
