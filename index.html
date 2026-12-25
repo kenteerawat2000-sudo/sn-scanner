@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>บันทึกงานติดตั้งและสแกนบาร์โค้ด</title>
   <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root { --primary: #1a73e8; --danger: #d93025; --success: #188038; --bg: #f1f3f4; --card: #fff; }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -24,6 +25,11 @@
       padding: 0 12px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer;
     }
     .btn-scan:disabled { background: #9aa0a6; }
+    .btn-drive-direct {
+      width: 100%; padding: 13px; background: var(--primary); color: #fff;
+      border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer;
+    }
+    .btn-drive-direct:disabled { background: #9aa0a6; }
     .team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .team-item {
       display: flex; align-items: center; gap: 8px; padding: 8px 10px;
@@ -31,8 +37,7 @@
     }
     .team-item input { width: 18px; height: 18px; accent-color: var(--primary); }
     .file-box { border: 1.5px dashed #9aa0a6; border-radius: 10px; padding: 12px; background: #f8f9fa; }
-    .file-actions { margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .file-list { margin-top: 8px; font-size: 12px; color: #3c4043; }
+    .file-list { margin-top: 10px; font-size: 12px; color: #3c4043; }
     .btn-submit {
       width: 100%; padding: 14px; background: var(--success); color: #fff;
       border: none; border-radius: 10px; font-size: 16px; font-weight: 700; cursor: pointer;
@@ -123,19 +128,16 @@
     <div class="card">
       <div class="card-title">6. รูปใบงาน</div>
       <div class="file-box">
-        <input type="file" id="driveFiles" multiple accept="image/*,.pdf">
-        <div class="file-actions">
-          <button type="button" id="btnUploadDrive" class="btn-scan" style="padding:10px 14px;" onclick="uploadFilesDirect()">
-            📤 อัปโหลดเข้า Drive
-          </button>
-          <span id="uploadStatus" style="font-size:12px;color:#5f6368;"></span>
-        </div>
-        <div class="file-list" id="fileListText">ยังไม่ได้เลือกไฟล์ (อัปโหลดไฟล์ต้นฉบับและแบ่งส่งเป็นชิ้นอัตโนมัติ)</div>
-        <ul id="uploadedLinksList" style="margin:8px 0 0;padding-left:18px;font-size:12px;color:#188038;"></ul>
+        <input type="file" id="directDriveInput" multiple accept="image/*,.pdf" style="display:none;" onchange="handleDirectFilesSelected(event)">
+        <button type="button" id="btnDirectDrive" class="btn-drive-direct" onclick="triggerDirectDriveUpload()">
+          ☁️ อัปโหลดไปยัง Drive โดยตรง
+        </button>
+        <div class="file-list" id="directUploadStatus">อัปโหลดไฟล์ต้นฉบับตรงเข้าโฟลเดอร์ Drive ทันที (ไม่แบ่งชิ้น)</div>
+        <ul id="directUploadedList" style="margin:8px 0 0;padding-left:18px;font-size:12px;color:#188038;"></ul>
       </div>
     </div>
 
-    <button type="submit" id="submitBtn" class="btn-submit">💾 บันทึกข้อมูลลง Google Sheets & Drive</button>
+    <button type="submit" id="submitBtn" class="btn-submit">💾 บันทึกข้อมูลลง Google Sheets</button>
   </form>
 </div>
 
@@ -150,23 +152,107 @@
 
 <script>
   const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyFAgMbwcqGsNbYe3qP76c7pzeuj2hiB5mGxCk9aRCd6OVVdctyE7Cu5rNzgpkIqYOq/exec';
-  const CHUNK_SIZE = 120000;
+  const DRIVE_FOLDER_ID = '1Xbe8Q3sbGJLso32UohgurcQbtWWhMqwp';
+  const GOOGLE_CLIENT_ID = 'YOUR_GOOGLE_OAUTH_CLIENT_ID.apps.googleusercontent.com';
+
   document.getElementById('date').valueAsDate = new Date();
 
-  const fileInput = document.getElementById('driveFiles');
-  let uploadedFileNames = [];
-  let directUploadedKeys = new Set();
+  let accessToken = null;
+  let tokenClient = null;
+  let pendingFilesForUpload = [];
+  let uploadedDriveLinks = [];
 
-  function getFileKey(file) {
-    return `${file.name}__${file.size}__${file.lastModified}`;
+  function ensureDriveToken() {
+    return new Promise((resolve, reject) => {
+      if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.startsWith('YOUR_')) {
+        reject(new Error('ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID'));
+        return;
+      }
+      if (accessToken) {
+        resolve(accessToken);
+        return;
+      }
+      if (!tokenClient) {
+        tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_CLIENT_ID,
+          scope: 'https://www.googleapis.com/auth/drive.file',
+          callback: (resp) => {
+            if (resp && resp.access_token) {
+              accessToken = resp.access_token;
+              resolve(accessToken);
+            } else {
+              reject(new Error('ไม่ได้รับสิทธิ์ Google Drive'));
+            }
+          }
+        });
+      }
+      tokenClient.requestAccessToken({ prompt: '' });
+    });
   }
 
-  fileInput.addEventListener('change', () => {
-    const files = Array.from(fileInput.files || []);
-    document.getElementById('fileListText').innerText = files.length
-      ? 'เลือกแล้ว: ' + files.map(f => `${f.name} (${(f.size / 1024 / 1024).toFixed(2)} MB)`).join(', ')
-      : 'ยังไม่ได้เลือกไฟล์ (อัปโหลดไฟล์ต้นฉบับและแบ่งส่งเป็นชิ้นอัตโนมัติ)';
-  });
+  function triggerDirectDriveUpload() {
+    document.getElementById('directDriveInput').value = '';
+    document.getElementById('directDriveInput').click();
+  }
+
+  async function handleDirectFilesSelected(event) {
+    const files = Array.from(event.target.files || []);
+    if (!files.length) return;
+    pendingFilesForUpload = files;
+
+    const btn = document.getElementById('btnDirectDrive');
+    const statusEl = document.getElementById('directUploadStatus');
+    const listEl = document.getElementById('directUploadedList');
+    btn.disabled = true;
+
+    try {
+      const token = await ensureDriveToken();
+      const memberId = document.getElementById('memberId').value.trim();
+      const dateStr = document.getElementById('date').value;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        statusEl.innerText = `กำลังอัปโหลดตรง ${i + 1}/${files.length}: ${file.name}...`;
+
+        const prefix = [dateStr, memberId, i + 1].filter(Boolean).join('_');
+        const safeName = prefix ? `${prefix}_${file.name}` : file.name;
+
+        const metadata = {
+          name: safeName,
+          parents: DRIVE_FOLDER_ID ? [DRIVE_FOLDER_ID] : []
+        };
+
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', file);
+
+        const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`Drive API ${res.status}: ${errText}`);
+        }
+
+        const data = await res.json();
+        const link = data.webViewLink || `https://drive.google.com/file/d/${data.id}/view`;
+        uploadedDriveLinks.push(link);
+
+        const li = document.createElement('li');
+        li.innerHTML = `<a href="${link}" target="_blank" rel="noopener">${data.name || safeName}</a>`;
+        listEl.appendChild(li);
+      }
+
+      statusEl.innerText = `อัปโหลดตรงเข้า Drive สำเร็จ ${files.length} ไฟล์`;
+    } catch (err) {
+      statusEl.innerText = 'อัปโหลดไม่สำเร็จ: ' + err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
 
   let html5QrCode = null;
   let currentTargetId = null;
@@ -236,23 +322,6 @@
     }
   }
 
-  function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result || '');
-        const base64 = result.includes(',') ? result.split(',')[1] : result;
-        resolve({
-          name: file.name || 'original_file',
-          mimeType: file.type || 'application/octet-stream',
-          base64
-        });
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
   async function postForm(fieldsObj) {
     const params = new URLSearchParams();
     Object.keys(fieldsObj).forEach((k) => {
@@ -297,80 +366,6 @@
     };
   }
 
-  async function uploadSingleOriginalFile(file, fileIndex, totalFiles, options = {}) {
-    const encoded = await fileToBase64(file);
-    if (!encoded || !encoded.base64) return null;
-
-    const uploadId = Date.now().toString(36) + '_' + fileIndex + '_' + Math.random().toString(36).slice(2, 6);
-    const totalChunks = Math.ceil(encoded.base64.length / CHUNK_SIZE);
-
-    for (let c = 0; c < totalChunks; c++) {
-      if (options.onProgress) {
-        options.onProgress(`ไฟล์ ${fileIndex}/${totalFiles} (${c + 1}/${totalChunks})...`);
-      }
-      await postForm({
-        action: 'upload_chunk',
-        uploadId,
-        chunkIndex: c,
-        totalChunks,
-        chunk: encoded.base64.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE)
-      });
-    }
-
-    await postForm({
-      action: 'finish_upload',
-      uploadId,
-      totalChunks,
-      fileName: encoded.name,
-      mimeType: encoded.mimeType,
-      date: document.getElementById('date').value,
-      memberId: document.getElementById('memberId').value.trim(),
-      index: fileIndex,
-      isLast: options.isLast ? '1' : '0',
-      skipSheet: options.skipSheet ? '1' : '0',
-      skipLine: options.skipLine ? '1' : '0',
-      summaryJson: options.summaryJson || ''
-    });
-
-    return encoded.name;
-  }
-
-  async function uploadFilesDirect() {
-    const files = Array.from(fileInput.files || []);
-    if (!files.length) return alert('กรุณาเลือกรูปใบงานก่อน');
-
-    const btn = document.getElementById('btnUploadDrive');
-    const statusEl = document.getElementById('uploadStatus');
-    const listEl = document.getElementById('uploadedLinksList');
-    btn.disabled = true;
-
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const key = getFileKey(files[i]);
-        if (directUploadedKeys.has(key)) continue;
-
-        const name = await uploadSingleOriginalFile(files[i], i + 1, files.length, {
-          skipSheet: true,
-          skipLine: true,
-          onProgress: (text) => { statusEl.innerText = text; }
-        });
-
-        if (name) {
-          directUploadedKeys.add(key);
-          uploadedFileNames.push(name);
-          const li = document.createElement('li');
-          li.textContent = `อัปโหลดแล้ว: ${name}`;
-          listEl.appendChild(li);
-        }
-      }
-      statusEl.innerText = `อัปโหลดเข้า Drive แล้ว ${uploadedFileNames.length} ไฟล์`;
-    } catch (err) {
-      statusEl.innerText = 'อัปโหลดไม่สำเร็จ: ' + err.message;
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
   async function handleSubmit(e) {
     e.preventDefault();
     const btn = document.getElementById('submitBtn');
@@ -381,51 +376,35 @@
     msg.style.display = 'none';
 
     const rowPayload = buildRowPayload();
-    const files = Array.from(fileInput.files || []);
-    const pendingFiles = files.filter(f => !directUploadedKeys.has(getFileKey(f)));
 
     try {
       await postForm({
         ...rowPayload,
-        uploadedFileNamesJson: JSON.stringify(uploadedFileNames)
+        uploadedLinksJson: JSON.stringify(uploadedDriveLinks)
       });
 
-      if (pendingFiles.length > 0) {
-        for (let i = 0; i < pendingFiles.length; i++) {
-          const isLast = i === pendingFiles.length - 1;
-          await uploadSingleOriginalFile(pendingFiles[i], i + 1, pendingFiles.length, {
-            isLast,
-            skipSheet: false,
-            skipLine: !isLast,
-            summaryJson: JSON.stringify(rowPayload),
-            onProgress: (text) => { btn.innerText = `กำลังอัปโหลด ${text}`; }
-          });
-        }
-      } else {
-        await postForm({
-          action: 'notify_line',
-          memberId: rowPayload.memberId,
-          summaryJson: JSON.stringify(rowPayload),
-          uploadedFileNamesJson: JSON.stringify(uploadedFileNames)
-        });
-      }
+      await postForm({
+        action: 'notify_line',
+        memberId: rowPayload.memberId,
+        summaryJson: JSON.stringify(rowPayload),
+        uploadedLinksJson: JSON.stringify(uploadedDriveLinks)
+      });
 
       msg.className = 'msg ok';
       msg.innerText = '✅ บันทึกข้อมูลเรียบร้อยแล้ว';
       document.getElementById('installForm').reset();
       document.getElementById('date').valueAsDate = new Date();
-      document.getElementById('fileListText').innerText = 'ยังไม่ได้เลือกไฟล์ (อัปโหลดไฟล์ต้นฉบับและแบ่งส่งเป็นชิ้นอัตโนมัติ)';
-      document.getElementById('uploadStatus').innerText = '';
-      document.getElementById('uploadedLinksList').innerHTML = '';
-      uploadedFileNames = [];
-      directUploadedKeys.clear();
+      document.getElementById('directUploadStatus').innerText = 'อัปโหลดไฟล์ต้นฉบับตรงเข้าโฟลเดอร์ Drive ทันที (ไม่แบ่งชิ้น)';
+      document.getElementById('directUploadedList').innerHTML = '';
+      pendingFilesForUpload = [];
+      uploadedDriveLinks = [];
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       msg.className = 'msg err';
       msg.innerText = '❌ บันทึกไม่สำเร็จ: ' + err.message;
     } finally {
       btn.disabled = false;
-      btn.innerText = '💾 บันทึกข้อมูลลง Google Sheets & Drive';
+      btn.innerText = '💾 บันทึกข้อมูลลง Google Sheets';
     }
   }
 </script>
