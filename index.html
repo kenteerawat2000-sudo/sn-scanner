@@ -30,6 +30,10 @@
       border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer;
     }
     .btn-drive-direct:disabled { background: #9aa0a6; }
+    .btn-clear-draft {
+      margin-top: 8px; width: 100%; padding: 9px; background: #fff; color: var(--danger);
+      border: 1px solid #dadce0; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
     .team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .team-item {
       display: flex; align-items: center; gap: 8px; padding: 8px 10px;
@@ -38,6 +42,7 @@
     .team-item input { width: 18px; height: 18px; accent-color: var(--primary); }
     .file-box { border: 1.5px dashed #9aa0a6; border-radius: 10px; padding: 12px; background: #f8f9fa; }
     .file-list { margin-top: 10px; font-size: 12px; color: #3c4043; }
+    .draft-bar { font-size: 12px; color: #5f6368; text-align: center; margin-bottom: 10px; }
     .btn-submit {
       width: 100%; padding: 14px; background: var(--success); color: #fff;
       border: none; border-radius: 10px; font-size: 16px; font-weight: 700; cursor: pointer;
@@ -58,6 +63,7 @@
 <div class="container">
   <h2>📋 บันทึกงานติดตั้ง & สแกนบาร์โค้ด</h2>
   <div id="statusMsg" class="msg"></div>
+  <div id="draftStatus" class="draft-bar">กำลังโหลดร่างที่บันทึกไว้...</div>
 
   <form id="installForm" onsubmit="handleSubmit(event)">
     <div class="card">
@@ -138,6 +144,7 @@
     </div>
 
     <button type="submit" id="submitBtn" class="btn-submit">💾 บันทึกข้อมูลลง Google Sheets</button>
+    <button type="button" class="btn-clear-draft" onclick="clearDraftManual()">🗑️ ล้างร่างที่บันทึกไว้</button>
   </form>
 </div>
 
@@ -153,32 +160,88 @@
 <script>
   const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyFAgMbwcqGsNbYe3qP76c7pzeuj2hiB5mGxCk9aRCd6OVVdctyE7Cu5rNzgpkIqYOq/exec';
   const DRIVE_FOLDER_ID = '1Xbe8Q3sbGJLso32UohgurcQbtWWhMqwp';
-  const GOOGLE_CLIENT_ID = '883801693055-av6u2907jr18iu4adotkug6fvdm0urm9.apps.googleusercontent.com';
+  const GOOGLE_CLIENT_ID = 'YOUR_GOOGLE_OAUTH_CLIENT_ID.apps.googleusercontent.com';
 
-  document.getElementById('date').valueAsDate = new Date();
+  const DRAFT_KEY = 'sn_scanner_draft_v1';
+  const TOKEN_KEY = 'sn_scanner_drive_token_v1';
+  const EMAIL_HINT_KEY = 'sn_scanner_last_email_v1';
+
+  const FIELD_IDS = [
+    'date', 'memberId', 'customerName', 'cableLength', 'initialFee',
+    'snModem', 'snMesh', 'snTrueId', 'snCctv1', 'snCctv2', 'snCctv3', 'snCctv4',
+    'snZigbee', 'snSiren', 'snSos', 'snDoor', 'snMotion', 'snHub', 'snSim'
+  ];
 
   let accessToken = null;
   let tokenClient = null;
-  let pendingFilesForUpload = [];
-  let uploadedDriveLinks = [];
+  let uploadedDriveItems = []; // [{ name, url }]
 
-  function ensureDriveToken() {
+  function getCachedToken() {
+    try {
+      const raw = sessionStorage.getItem(TOKEN_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (!data || !data.token || !data.expiresAt) return null;
+      if (Date.now() >= data.expiresAt - 60000) return null;
+      return data.token;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function setCachedToken(token, expiresInSec) {
+    try {
+      const expiresAt = Date.now() + (Number(expiresInSec || 3600) * 1000);
+      sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ token, expiresAt }));
+    } catch (_) {}
+  }
+
+  function clearCachedToken() {
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
+    accessToken = null;
+  }
+
+  function getLastEmailHint() {
+    try { return localStorage.getItem(EMAIL_HINT_KEY) || ''; } catch (_) { return ''; }
+  }
+
+  function setLastEmailHint(email) {
+    try {
+      if (email) localStorage.setItem(EMAIL_HINT_KEY, email);
+    } catch (_) {}
+  }
+
+  function ensureDriveToken(forceRefresh = false) {
     return new Promise((resolve, reject) => {
       if (!GOOGLE_CLIENT_ID || GOOGLE_CLIENT_ID.startsWith('YOUR_')) {
         reject(new Error('ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID'));
         return;
       }
-      if (accessToken) {
-        resolve(accessToken);
-        return;
+      if (!forceRefresh) {
+        const cached = accessToken || getCachedToken();
+        if (cached) {
+          accessToken = cached;
+          resolve(cached);
+          return;
+        }
       }
       if (!tokenClient) {
         tokenClient = google.accounts.oauth2.initTokenClient({
           client_id: GOOGLE_CLIENT_ID,
           scope: 'https://www.googleapis.com/auth/drive.file',
-          callback: (resp) => {
+          callback: async (resp) => {
             if (resp && resp.access_token) {
               accessToken = resp.access_token;
+              setCachedToken(resp.access_token, resp.expires_in);
+              try {
+                const infoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                  headers: { Authorization: `Bearer ${accessToken}` }
+                });
+                if (infoRes.ok) {
+                  const info = await infoRes.json();
+                  if (info && info.email) setLastEmailHint(info.email);
+                }
+              } catch (_) {}
               resolve(accessToken);
             } else {
               reject(new Error('ไม่ได้รับสิทธิ์ Google Drive'));
@@ -186,7 +249,106 @@
           }
         });
       }
-      tokenClient.requestAccessToken({ prompt: '' });
+      const hint = getLastEmailHint();
+      const opts = { prompt: '' };
+      if (hint) opts.login_hint = hint;
+      tokenClient.requestAccessToken(opts);
+    });
+  }
+
+  function renderUploadedList() {
+    const listEl = document.getElementById('directUploadedList');
+    listEl.innerHTML = '';
+    uploadedDriveItems.forEach((item) => {
+      const li = document.createElement('li');
+      li.innerHTML = `<a href="${item.url}" target="_blank" rel="noopener">${item.name}</a>`;
+      listEl.appendChild(li);
+    });
+    const statusEl = document.getElementById('directUploadStatus');
+    if (uploadedDriveItems.length > 0) {
+      statusEl.innerText = `อัปโหลดตรงเข้า Drive แล้ว ${uploadedDriveItems.length} ไฟล์`;
+    }
+  }
+
+  function saveDraft() {
+    try {
+      const values = {};
+      FIELD_IDS.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) values[id] = el.value;
+      });
+      const team = Array.from(document.querySelectorAll('#teamList input[type="checkbox"]:checked'))
+        .map(el => el.value);
+
+      const draft = {
+        savedAt: new Date().toISOString(),
+        values,
+        team,
+        uploadedDriveItems
+      };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      const t = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      document.getElementById('draftStatus').innerText = `บันทึกร่างอัตโนมัติแล้ว (${t})`;
+    } catch (_) {}
+  }
+
+  function restoreDraft() {
+    document.getElementById('date').valueAsDate = new Date();
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (!raw) {
+        document.getElementById('draftStatus').innerText = 'พร้อมใช้งาน (บันทึกร่างอัตโนมัติเมื่อกรอกข้อมูล)';
+        return;
+      }
+      const draft = JSON.parse(raw);
+      if (draft && draft.values) {
+        FIELD_IDS.forEach((id) => {
+          const el = document.getElementById(id);
+          if (el && draft.values[id] !== undefined && draft.values[id] !== '') {
+            el.value = draft.values[id];
+          }
+        });
+      }
+      if (draft && Array.isArray(draft.team)) {
+        const set = new Set(draft.team);
+        document.querySelectorAll('#teamList input[type="checkbox"]').forEach((cb) => {
+          cb.checked = set.has(cb.value);
+        });
+      }
+      if (draft && Array.isArray(draft.uploadedDriveItems)) {
+        uploadedDriveItems = draft.uploadedDriveItems;
+        renderUploadedList();
+      }
+      document.getElementById('draftStatus').innerText = 'กู้คืนร่างที่บันทึกไว้จากก่อนหน้าแล้ว';
+    } catch (_) {
+      document.getElementById('draftStatus').innerText = 'พร้อมใช้งาน';
+    }
+  }
+
+  function clearDraftStorage() {
+    try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
+    uploadedDriveItems = [];
+    renderUploadedList();
+    document.getElementById('directUploadStatus').innerText = 'อัปโหลดไฟล์ต้นฉบับตรงเข้าโฟลเดอร์ Drive ทันที (ไม่แบ่งชิ้น)';
+    document.getElementById('draftStatus').innerText = 'ล้างร่างแล้ว';
+  }
+
+  function clearDraftManual() {
+    if (!confirm('ต้องการล้างข้อมูลร่างที่กรอกไว้ทั้งหมดใช่หรือไม่?')) return;
+    document.getElementById('installForm').reset();
+    document.getElementById('date').valueAsDate = new Date();
+    clearDraftStorage();
+  }
+
+  function bindDraftListeners() {
+    FIELD_IDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('input', saveDraft);
+      el.addEventListener('change', saveDraft);
+    });
+    document.querySelectorAll('#teamList input[type="checkbox"]').forEach((cb) => {
+      cb.addEventListener('change', saveDraft);
     });
   }
 
@@ -195,18 +357,47 @@
     document.getElementById('directDriveInput').click();
   }
 
+  async function uploadFileWithAutoRetry(file, safeName, token) {
+    const metadata = {
+      name: safeName,
+      parents: DRIVE_FOLDER_ID ? [DRIVE_FOLDER_ID] : []
+    };
+
+    const sendOnce = async (bearerToken) => {
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+      form.append('file', file);
+      return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bearerToken}` },
+        body: form
+      });
+    };
+
+    let res = await sendOnce(token);
+    if (res.status === 401) {
+      clearCachedToken();
+      const freshToken = await ensureDriveToken(true);
+      res = await sendOnce(freshToken);
+    }
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Drive API ${res.status}: ${errText}`);
+    }
+    return res.json();
+  }
+
   async function handleDirectFilesSelected(event) {
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
-    pendingFilesForUpload = files;
 
     const btn = document.getElementById('btnDirectDrive');
     const statusEl = document.getElementById('directUploadStatus');
-    const listEl = document.getElementById('directUploadedList');
     btn.disabled = true;
 
     try {
-      const token = await ensureDriveToken();
+      let token = await ensureDriveToken(false);
       const memberId = document.getElementById('memberId').value.trim();
       const dateStr = document.getElementById('date').value;
 
@@ -214,39 +405,17 @@
         const file = files[i];
         statusEl.innerText = `กำลังอัปโหลดตรง ${i + 1}/${files.length}: ${file.name}...`;
 
-        const prefix = [dateStr, memberId, i + 1].filter(Boolean).join('_');
+        const prefix = [dateStr, memberId, uploadedDriveItems.length + 1].filter(Boolean).join('_');
         const safeName = prefix ? `${prefix}_${file.name}` : file.name;
 
-        const metadata = {
-          name: safeName,
-          parents: DRIVE_FOLDER_ID ? [DRIVE_FOLDER_ID] : []
-        };
+        const data = await uploadFileWithAutoRetry(file, safeName, token);
+        token = accessToken || token;
 
-        const form = new FormData();
-        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-        form.append('file', file);
-
-        const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-          body: form
-        });
-
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`Drive API ${res.status}: ${errText}`);
-        }
-
-        const data = await res.json();
         const link = data.webViewLink || `https://drive.google.com/file/d/${data.id}/view`;
-        uploadedDriveLinks.push(link);
-
-        const li = document.createElement('li');
-        li.innerHTML = `<a href="${link}" target="_blank" rel="noopener">${data.name || safeName}</a>`;
-        listEl.appendChild(li);
+        uploadedDriveItems.push({ name: data.name || safeName, url: link });
+        renderUploadedList();
+        saveDraft();
       }
-
-      statusEl.innerText = `อัปโหลดตรงเข้า Drive สำเร็จ ${files.length} ไฟล์`;
     } catch (err) {
       statusEl.innerText = 'อัปโหลดไม่สำเร็จ: ' + err.message;
     } finally {
@@ -297,7 +466,9 @@
           aspectRatio: 1.777
         },
         async (decodedText) => {
-          document.getElementById(currentTargetId).value = decodedText.trim();
+          const targetEl = document.getElementById(currentTargetId);
+          targetEl.value = decodedText.trim();
+          saveDraft();
           if (navigator.vibrate) navigator.vibrate(120);
           await closeScanner();
         },
@@ -376,28 +547,26 @@
     msg.style.display = 'none';
 
     const rowPayload = buildRowPayload();
+    const links = uploadedDriveItems.map(item => item.url);
 
     try {
       await postForm({
         ...rowPayload,
-        uploadedLinksJson: JSON.stringify(uploadedDriveLinks)
+        uploadedLinksJson: JSON.stringify(links)
       });
 
       await postForm({
         action: 'notify_line',
         memberId: rowPayload.memberId,
         summaryJson: JSON.stringify(rowPayload),
-        uploadedLinksJson: JSON.stringify(uploadedDriveLinks)
+        uploadedLinksJson: JSON.stringify(links)
       });
 
       msg.className = 'msg ok';
       msg.innerText = '✅ บันทึกข้อมูลเรียบร้อยแล้ว';
       document.getElementById('installForm').reset();
       document.getElementById('date').valueAsDate = new Date();
-      document.getElementById('directUploadStatus').innerText = 'อัปโหลดไฟล์ต้นฉบับตรงเข้าโฟลเดอร์ Drive ทันที (ไม่แบ่งชิ้น)';
-      document.getElementById('directUploadedList').innerHTML = '';
-      pendingFilesForUpload = [];
-      uploadedDriveLinks = [];
+      clearDraftStorage();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       msg.className = 'msg err';
@@ -407,6 +576,9 @@
       btn.innerText = '💾 บันทึกข้อมูลลง Google Sheets';
     }
   }
+
+  restoreDraft();
+  bindDraftListeners();
 </script>
 </body>
 </html>
