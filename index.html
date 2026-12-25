@@ -73,7 +73,7 @@
         <label>เลขสมาชิก (ขึ้นต้นด้วย 96)</label>
         <input type="text" id="memberId" placeholder="96xxxxxxxx" required>
       </div>
-      <div class="field"><label>ชื่อลูกค้า</label><input type="text" id="customerName"></div>
+      <div class="field"><label>ชื่อลูกค้า</label><input type="text" id="customerName" required></div>
       <div class="field"><label>ระยะสายรวม</label><input type="text" id="cableLength"></div>
       <div class="field">
         <label>ค่าแรกเข้า</label>
@@ -138,7 +138,7 @@
         <button type="button" id="btnDirectDrive" class="btn-drive-direct" onclick="triggerDirectDriveUpload()">
           ☁️ อัปโหลดไปยัง Drive โดยตรง
         </button>
-        <div class="file-list" id="directUploadStatus">อัปโหลดไฟล์ต้นฉบับตรงเข้าโฟลเดอร์ Drive ทันที (ไม่แบ่งชิ้น)</div>
+        <div class="file-list" id="directUploadStatus">ตั้งชื่อไฟล์อัตโนมัติ: เลขสมาชิก_ชื่อลูกค้า_ลำดับ</div>
         <ul id="directUploadedList" style="margin:8px 0 0;padding-left:18px;font-size:12px;color:#188038;"></ul>
       </div>
     </div>
@@ -160,7 +160,7 @@
 <script>
   const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyFAgMbwcqGsNbYe3qP76c7pzeuj2hiB5mGxCk9aRCd6OVVdctyE7Cu5rNzgpkIqYOq/exec';
   const DRIVE_FOLDER_ID = '1Xbe8Q3sbGJLso32UohgurcQbtWWhMqwp';
-  const GOOGLE_CLIENT_ID = '883801693055-av6u2907jr18iu4adotkug6fvdm0urm9.apps.googleusercontent.com';
+  const GOOGLE_CLIENT_ID = 'YOUR_GOOGLE_OAUTH_CLIENT_ID.apps.googleusercontent.com';
 
   const DRAFT_KEY = 'sn_scanner_draft_v1';
   const TOKEN_KEY = 'sn_scanner_drive_token_v1';
@@ -174,7 +174,21 @@
 
   let accessToken = null;
   let tokenClient = null;
-  let uploadedDriveItems = []; // [{ name, url }]
+  let uploadedDriveItems = []; // [{ id, name, url, mimeType }]
+
+  function sanitizeDriveName(str) {
+    return String(str || '')
+      .trim()
+      .replace(/[\\/:*?"<>|#%]+/g, '_')
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '');
+  }
+
+  function getFileExtension(fileName) {
+    const idx = String(fileName || '').lastIndexOf('.');
+    return idx > -1 ? String(fileName).slice(idx).toLowerCase() : '.jpg';
+  }
 
   function getCachedToken() {
     try {
@@ -206,9 +220,7 @@
   }
 
   function setLastEmailHint(email) {
-    try {
-      if (email) localStorage.setItem(EMAIL_HINT_KEY, email);
-    } catch (_) {}
+    try { if (email) localStorage.setItem(EMAIL_HINT_KEY, email); } catch (_) {}
   }
 
   function ensureDriveToken(forceRefresh = false) {
@@ -280,13 +292,12 @@
       const team = Array.from(document.querySelectorAll('#teamList input[type="checkbox"]:checked'))
         .map(el => el.value);
 
-      const draft = {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
         savedAt: new Date().toISOString(),
         values,
         team,
         uploadedDriveItems
-      };
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      }));
       const t = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       document.getElementById('draftStatus').innerText = `บันทึกร่างอัตโนมัติแล้ว (${t})`;
     } catch (_) {}
@@ -329,7 +340,7 @@
     try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
     uploadedDriveItems = [];
     renderUploadedList();
-    document.getElementById('directUploadStatus').innerText = 'อัปโหลดไฟล์ต้นฉบับตรงเข้าโฟลเดอร์ Drive ทันที (ไม่แบ่งชิ้น)';
+    document.getElementById('directUploadStatus').innerText = 'ตั้งชื่อไฟล์อัตโนมัติ: เลขสมาชิก_ชื่อลูกค้า_ลำดับ';
     document.getElementById('draftStatus').innerText = 'ล้างร่างแล้ว';
   }
 
@@ -367,7 +378,7 @@
       const form = new FormData();
       form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
       form.append('file', file);
-      return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink', {
+      return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,mimeType', {
         method: 'POST',
         headers: { Authorization: `Bearer ${bearerToken}` },
         body: form
@@ -398,21 +409,27 @@
 
     try {
       let token = await ensureDriveToken(false);
-      const memberId = document.getElementById('memberId').value.trim();
-      const dateStr = document.getElementById('date').value;
+      const memberId = sanitizeDriveName(document.getElementById('memberId').value) || 'NO_ID';
+      const customerName = sanitizeDriveName(document.getElementById('customerName').value) || 'NO_NAME';
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        statusEl.innerText = `กำลังอัปโหลดตรง ${i + 1}/${files.length}: ${file.name}...`;
+        const seq = uploadedDriveItems.length + 1;
+        const ext = getFileExtension(file.name);
+        const safeName = `${memberId}_${customerName}_${seq}${ext}`;
 
-        const prefix = [dateStr, memberId, uploadedDriveItems.length + 1].filter(Boolean).join('_');
-        const safeName = prefix ? `${prefix}_${file.name}` : file.name;
+        statusEl.innerText = `กำลังอัปโหลด ${i + 1}/${files.length}: ${safeName}...`;
 
         const data = await uploadFileWithAutoRetry(file, safeName, token);
         token = accessToken || token;
 
         const link = data.webViewLink || `https://drive.google.com/file/d/${data.id}/view`;
-        uploadedDriveItems.push({ name: data.name || safeName, url: link });
+        uploadedDriveItems.push({
+          id: data.id || '',
+          name: data.name || safeName,
+          url: link,
+          mimeType: data.mimeType || file.type || ''
+        });
         renderUploadedList();
         saveDraft();
       }
@@ -559,11 +576,12 @@
         action: 'notify_line',
         memberId: rowPayload.memberId,
         summaryJson: JSON.stringify(rowPayload),
-        uploadedLinksJson: JSON.stringify(links)
+        uploadedLinksJson: JSON.stringify(links),
+        uploadedFilesJson: JSON.stringify(uploadedDriveItems)
       });
 
       msg.className = 'msg ok';
-      msg.innerText = '✅ บันทึกข้อมูลเรียบร้อยแล้ว';
+      msg.innerText = '✅ บันทึกข้อมูลและส่งเข้า LINE เรียบร้อยแล้ว';
       document.getElementById('installForm').reset();
       document.getElementById('date').valueAsDate = new Date();
       clearDraftStorage();
