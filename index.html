@@ -52,6 +52,30 @@
     .msg.ok { display: block; background: #e6f4ea; color: var(--success); }
     .msg.err { display: block; background: #fce8e6; color: var(--danger); }
 
+    /* Modal แจ้งเตือนบันทึกสำเร็จ */
+    #successModal {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55);
+      z-index: 10000; align-items: center; justify-content: center; padding: 20px;
+    }
+    #successBox {
+      background: #fff; border-radius: 16px; padding: 28px 24px; width: 100%; max-width: 320px;
+      text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.2); animation: popIn 0.25s ease-out;
+    }
+    .check-circle {
+      width: 68px; height: 68px; border-radius: 50%; background: var(--success);
+      color: #fff; font-size: 38px; line-height: 68px; margin: 0 auto 14px; font-weight: 700;
+    }
+    .success-title { font-size: 18px; font-weight: 700; color: #202124; margin-bottom: 6px; }
+    .success-sub { font-size: 13px; color: #5f6368; margin-bottom: 18px; }
+    .btn-ok {
+      width: 100%; padding: 11px; background: var(--success); color: #fff;
+      border: none; border-radius: 8px; font-size: 15px; font-weight: 700; cursor: pointer;
+    }
+    @keyframes popIn {
+      from { transform: scale(0.85); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
     #scannerModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 9999; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }
     #scannerBox { background: #fff; border-radius: 12px; padding: 12px; width: 100%; max-width: 440px; text-align: center; }
     #reader { width: 100%; border-radius: 8px; overflow: hidden; min-height: 240px; background: #000; }
@@ -143,9 +167,19 @@
       </div>
     </div>
 
-    <button type="submit" id="submitBtn" class="btn-submit">💾 บันทึกข้อมูลลง Google Sheets</button>
+    <button type="submit" id="submitBtn" class="btn-submit">💾 บันทึกข้อมูล</button>
     <button type="button" class="btn-clear-draft" onclick="clearDraftManual()">🗑️ ล้างร่างที่บันทึกไว้</button>
   </form>
+</div>
+
+<!-- ป๊อปอัปแจ้งเตือนบันทึกสำเร็จ -->
+<div id="successModal" onclick="closeSuccessModal()">
+  <div id="successBox" onclick="event.stopPropagation()">
+    <div class="check-circle">✓</div>
+    <div class="success-title">บันทึกข้อมูลสำเร็จแล้ว</div>
+    <div class="success-sub">ส่งข้อมูลลง Google Sheets และแจ้งเตือนเข้า LINE เรียบร้อยแล้ว</div>
+    <button type="button" class="btn-ok" onclick="closeSuccessModal()">ตกลง</button>
+  </div>
 </div>
 
 <div id="scannerModal">
@@ -174,7 +208,23 @@
 
   let accessToken = null;
   let tokenClient = null;
-  let uploadedDriveItems = []; // [{ id, name, url, mimeType }]
+  let uploadedDriveItems = [];
+  let successTimer = null;
+
+  function showSuccessModal() {
+    const modal = document.getElementById('successModal');
+    modal.style.display = 'flex';
+    if (successTimer) clearTimeout(successTimer);
+    successTimer = setTimeout(closeSuccessModal, 3000);
+  }
+
+  function closeSuccessModal() {
+    document.getElementById('successModal').style.display = 'none';
+    if (successTimer) {
+      clearTimeout(successTimer);
+      successTimer = null;
+    }
+  }
 
   function sanitizeDriveName(str) {
     return String(str || '')
@@ -581,7 +631,9 @@
       });
 
       msg.className = 'msg ok';
-      msg.innerText = '✅ บันทึกข้อมูลและส่งเข้า LINE เรียบร้อยแล้ว';
+      msg.innerText = '✅ บันทึกข้อมูลสำเร็จแล้ว';
+      showSuccessModal();
+
       document.getElementById('installForm').reset();
       document.getElementById('date').valueAsDate = new Date();
       clearDraftStorage();
@@ -591,7 +643,7 @@
       msg.innerText = '❌ บันทึกไม่สำเร็จ: ' + err.message;
     } finally {
       btn.disabled = false;
-      btn.innerText = '💾 บันทึกข้อมูลลง';
+      btn.innerText = '💾 บันทึกข้อมูล';
     }
   }
 
