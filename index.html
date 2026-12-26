@@ -111,6 +111,14 @@
         </select>
       </div>
       <div class="field">
+        <label>วิธีชำระเงิน</label>
+        <select id="paymentMethod" required>
+          <option value="">-- เลือกวิธีชำระเงิน --</option>
+          <option value="เงินสด">เงินสด</option>
+          <option value="โอน">โอน</option>
+        </select>
+      </div>
+      <div class="field">
         <label>รายชื่อทีมช่างที่ปฏิบัติงาน (เลือกได้หลายคน)</label>
         <div class="team-grid" id="teamList">
           <label class="team-item"><input type="checkbox" value="ช่างหอย"> ช่างหอย</label>
@@ -201,7 +209,7 @@
   const EMAIL_HINT_KEY = 'sn_scanner_last_email_v1';
 
   const FIELD_IDS = [
-    'date', 'memberId', 'customerName', 'cableLength', 'initialFee',
+    'date', 'memberId', 'customerName', 'cableLength', 'initialFee', 'paymentMethod',
     'snModem', 'snMesh', 'snTrueId', 'snCctv1', 'snCctv2', 'snCctv3', 'snCctv4',
     'snZigbee', 'snSiren', 'snSos', 'snDoor', 'snMotion', 'snHub', 'snSim'
   ];
@@ -586,6 +594,7 @@
       customerName: document.getElementById('customerName').value.trim(),
       cableLength: document.getElementById('cableLength').value.trim(),
       initialFee: document.getElementById('initialFee').value,
+      paymentMethod: document.getElementById('paymentMethod').value,
       teamName: selectedTeam,
       snModem: document.getElementById('snModem').value.trim(),
       snMesh: document.getElementById('snMesh').value.trim(),
